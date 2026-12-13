@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { isDate, valid } from './schema.mjs';
+import { bindings, calendarDay, exactWork, hasText, object } from './evidence.mjs';
+import { caseId, ecli, isDate, valid } from './schema.mjs';
 import { LookupError, transport } from './transport.mjs';
 
 const providers = new Map([
@@ -9,8 +10,7 @@ const providers = new Map([
 ]);
 const unknown = reason => ({ status: 'indeterminate', evidence: 'none', reason });
 const absent = () => ({ status: 'not_confirmed', evidence: 'none', reason: 'no_match_in_queried_corpus' });
-const nonempty = s => typeof s === 'string' && s.trim().length > 0;
-const caseId = id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
+const decisionId = id => typeof id === 'string' && caseId.test(id);
 
 function textResult(text, metadata) {
   // Hash exactly what was returned, before any formatting by the client.
@@ -30,15 +30,12 @@ async function eu({ celex }, call) {
     '} LIMIT 2'
   ].join('\n');
   const data = await call('eu', query);
-  const rows = data?.results?.bindings;
+  const rows = bindings(data);
   if (!Array.isArray(rows)) return unknown('invalid_response');
   if (rows.length === 0) return absent();
   if (rows.length !== 1) return unknown('ambiguous_work');
-  const { work, celex: identifier } = rows[0];
-  if (identifier?.value !== celex || work?.type !== 'uri' || !nonempty(work.value)
-      || !/^https?:\/\/publications\.europa\.eu\/resource\/[A-Za-z0-9._~%/-]+$/.test(work.value)) {
-    return unknown('unexpected_work');
-  }
+  if (!exactWork(rows[0], celex)) return unknown('unexpected_work');
+  const { work } = rows[0];
   return {
     status: 'confirmed', evidence: 'metadata', celex, work: work.value,
     url: 'https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX:' + celex
@@ -62,33 +59,28 @@ function articleQuery({ code, number, date }) {
   };
 }
 
-function calendarDay(input) {
-  if (isDate(input)) return input;
-  if (typeof input === 'string' && /^-?\d{1,15}$/.test(input)) input = Number(input);
-  if (Number.isSafeInteger(input) && Math.abs(input) <= 8640000000000000) {
-    return new Date(input).toISOString().slice(0, 10);
-  }
-  if (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(input)
-      && Number.isFinite(Date.parse(input))) return input.slice(0, 10);
-  return null;
-}
-
 async function article(input, call) {
   const { code, number, date } = input;
   const search = await call('articleSearch', articleQuery(input));
   if (!Array.isArray(search?.results)) return unknown('invalid_response');
   if (!search.results.length && search.totalArticleResultNumber === 0) return absent();
-  if (search.totalArticleResultNumber !== 1) return unknown('ambiguous_or_incomplete_search');
-  const hits = search.results.flatMap(r => r.sections ?? [])
-    .flatMap(section => section.extracts ?? []).filter(hit => hit.num === number);
-  const ids = new Set(hits.map(hit => hit.id));
-  const [id] = ids;
-  if (ids.size !== 1 || typeof id !== 'string' || !/^LEGIARTI\d{12}$/.test(id)) {
+  if (search.totalArticleResultNumber !== 1 || search.results.length !== 1) {
+    return unknown('ambiguous_or_incomplete_search');
+  }
+  const sections = search.results[0]?.sections;
+  if (!Array.isArray(sections) || sections.some(s => !Array.isArray(s?.extracts))) {
+    return unknown('invalid_response');
+  }
+  const hits = sections.flatMap(section => section.extracts);
+  const id = hits[0]?.id;
+  if (hits.length !== 1 || hits[0]?.num !== number
+      || typeof id !== 'string' || !/^LEGIARTI\d{12}$/.test(id)) {
     return unknown('unresolved_article');
   }
-  const { article: a } = await call('articleText', { id });
-  if (a?.id !== id || a.num !== number || !a.textTitles?.some(t => t.titre === code)
-      || !nonempty(a.texte)) return unknown('identity_or_text_unresolved');
+  const a = (await call('articleText', { id }))?.article;
+  if (a?.id !== id || a.num !== number || !Array.isArray(a.textTitles)
+      || !a.textTitles.length || !a.textTitles.every(t => t?.titre === code)
+      || !hasText(a.texte)) return unknown('identity_or_text_unresolved');
   const start = calendarDay(a.dateDebut);
   const end = calendarDay(a.dateFin);
   if (!isDate(start) || !isDate(end) || date < start || date >= end) {
@@ -100,25 +92,58 @@ async function article(input, call) {
   });
 }
 
+// Judilibre may include local registry numbers alongside a pourvoi.
+function validCase(item) {
+  const number = n => typeof n === 'string' && n.length <= 50 && n === n.trim()
+    && /\d/.test(n) && /^[A-Za-z0-9][A-Za-z0-9 ./-]*$/.test(n);
+  return object(item) && decisionId(item.id)
+    && (item.decision_date == null || isDate(item.decision_date))
+    && (item.ecli == null || (typeof item.ecli === 'string' && ecli.test(item.ecli)
+      && (!item.decision_date || item.ecli.split(':')[3] === item.decision_date.slice(0, 4))))
+    && (item.number == null || number(item.number))
+    && (item.numbers == null || (Array.isArray(item.numbers) && item.numbers.every(number)));
+}
+
+// A joined case can have different lead numbers or a shorter list on
+// either endpoint. All identifiers in the shorter list must be accounted for.
+function consistentNumbers(hit, record) {
+  const numbers = item => {
+    const ids = new Set(item.numbers);
+    if (item.number != null) ids.add(item.number);
+    return ids;
+  };
+  const a = numbers(hit);
+  const b = numbers(record);
+  const [shorter, longer] = a.size <= b.size ? [a, b] : [b, a];
+  for (const id of shorter) {
+    if (!longer.has(id)) return false;
+  }
+  return true;
+}
+
 async function decision({ reference }, call) {
-  const byId = caseId(reference);
+  const byId = decisionId(reference);
   const matches = item => byId ? item.id === reference
     : reference.startsWith('ECLI:') ? item.ecli === reference
-    : item.number === reference || (Array.isArray(item.numbers) && item.numbers.includes(reference));
-  let id = reference;
+    : item.number === reference || item.numbers?.includes(reference);
+  let hit;
   if (!byId) {
     const data = await call('caseSearch', { query: reference, operator: 'exact', page_size: 20 });
-    if (!Array.isArray(data?.results) || data.total !== data.results.length
-        || data.next_page || data.relaxed) return unknown('incomplete_search');
+    if (!Array.isArray(data?.results) || data.total !== data.results.length || data.total > 20
+        || (data.next_page != null && data.next_page !== false)
+        || (data.relaxed !== undefined && data.relaxed !== false)
+        || !data.results.every(validCase)) return unknown('incomplete_search');
     if (!data.results.length) return absent();
-    const ids = new Set(data.results.filter(matches).map(item => item.id));
-    if (ids.size !== 1) return unknown('no_unique_exact_match');
-    [id] = ids;
+    const exact = data.results.filter(matches);
+    if (exact.length !== 1) return unknown('no_unique_exact_match');
+    [hit] = exact;
   }
-  if (!caseId(id)) return unknown('invalid_decision_id');
+  const id = hit?.id ?? reference;
   const record = await call('caseText', { id });
-  if (record?.id !== id || !matches(record) || !isDate(record.decision_date)
-      || !nonempty(record.text)) return unknown('identity_or_text_unresolved');
+  if (!validCase(record) || record.id !== id || !matches(record) || !isDate(record.decision_date)
+      || (hit && !consistentNumbers(hit, record))
+      || ['ecli', 'decision_date'].some(k => hit?.[k] != null && hit[k] !== record[k])
+      || !hasText(record.text)) return unknown('identity_or_text_unresolved');
   return textResult(record.text, {
     id, reference, date: record.decision_date, ecli: record.ecli ?? null,
     number: record.number ?? null, url: 'https://www.courdecassation.fr/decision/' + id
@@ -126,17 +151,24 @@ async function decision({ reference }, call) {
 }
 
 export function createLookup(call = transport()) {
-  return async (name, args) => {
+  return async (name, args, signal) => {
+    const request = async (route, payload) => {
+      if (signal?.aborted) throw new LookupError('cancelled');
+      const data = await call(route, payload, signal);
+      if (signal?.aborted) throw new LookupError('cancelled');
+      return data;
+    };
     let result;
     try {
       if (!valid(name, args)) result = unknown('invalid_arguments');
-      else if (name === 'fr_article') result = await article(args, call);
-      else if (name === 'fr_decision') result = await decision(args, call);
-      else result = await eu(args, call);
+      else if (name === 'fr_article') result = await article(args, request);
+      else if (name === 'fr_decision') result = await decision(args, request);
+      else result = await eu(args, request);
     } catch (error) {
       // Never return raw HTTP bodies, stack traces, secrets or exception strings.
-      result = unknown(error instanceof LookupError ? error.message : 'network_or_schema_error');
-      if (error instanceof LookupError && error.retryAfter) result.retry_after_seconds = error.retryAfter;
+      const reason = error instanceof LookupError ? error.message : 'network_or_schema_error';
+      result = unknown(signal?.aborted && signal.reason?.name === 'TimeoutError' ? 'timeout' : reason);
+      if (error instanceof LookupError && Number.isSafeInteger(error.retryAfter)) result.retry_after_seconds = error.retryAfter;
     }
     return {
       source: providers.get(name) ?? null, checked_at: new Date().toISOString(),

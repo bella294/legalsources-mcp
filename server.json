@@ -1,0 +1,39 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.bella294/legalsources-mcp",
+  "title": "LegalSources MCP",
+  "description": "Check French code articles, court decisions and EU act metadata against official sources.",
+  "repository": {
+    "url": "https://github.com/bella294/legalsources-mcp",
+    "source": "github"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "legalsources-mcp",
+      "version": "0.2.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "PISTE_CLIENT_ID",
+          "description": "PISTE client ID for Légifrance articles only",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "PISTE_CLIENT_SECRET",
+          "description": "PISTE client secret for Légifrance articles only",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "PISTE_JUDILIBRE_KEY_ID",
+          "description": "PISTE key ID for Judilibre decisions only",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

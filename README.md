@@ -1,24 +1,32 @@
 # LegalSources MCP
 
-**Check a legal citation before an AI assistant quotes it.** This local [MCP](https://modelcontextprotocol.io/) server and command-line tool looks up French code articles, court decisions and EU legal acts. It returns a source link, a timestamp and an explicit indication of what the provider actually supplied.
+**Check a French or European legal reference before quoting it.** This local stdio server and CLI query official providers. Each result says what was actually retrieved. A match for the GDPR on CELLAR can identify the act. It gives you no words to quote from Article 28.
 
-For instance, looking up the GDPR by CELEX can establish the identity of the act. It cannot establish the wording of Article 28. An assistant can inspect `evidence` before citing a passage or asking a human to open the relevant version.
+[Guide en français](GUIDE.fr.md) · [Client examples](#connect-a-client) · [Evidence](#read-the-result) · [Validation](VALIDATION.md) · [Changes](CHANGELOG.md)
 
-[Quick start](#quick-start) · [Codex](#use-with-codex) · [Examples](#three-lookups) · [Guide en français](GUIDE.fr.md) · [Contributing](CONTRIBUTING.md)
+| Tool | Public input | Strongest result |
+| --- | --- | --- |
+| `eu_act` | Exact CELEX | CELLAR work metadata and a link to EUR-Lex |
+| `fr_article` | Code name, article number and calendar date | Légifrance API text, version interval and SHA-256 |
+| `fr_decision` | Judilibre ID, French ECLI or pourvoi number | Judilibre API text, decision date and SHA-256 |
 
 ## Quick start
 
-Use Node.js 22 or 24. The server and CLI have no third-party runtime dependencies. No key is required for the EU lookup.
+[LegalSources MCP 0.2.0](https://github.com/bella294/legalsources-mcp/releases/tag/v0.2.0) is available on GitHub. Use Node.js 22 or later. The server has no third-party runtime dependencies. CELLAR requires no API key.
+
+### Run from main
+
+Clone the public repository and run the offline demo and tests. The last command sends one public CELEX to CELLAR.
 
 ```sh
 git clone https://github.com/bella294/legalsources-mcp.git
 cd legalsources-mcp
-node examples/demo.mjs    # Offline, synthetic responses
-node --test               # Offline, no credentials
-node examples/check-eu.mjs  # Live check against the EU Publications Office
+node examples/demo.mjs           # Offline, invented responses
+node --test                      # Offline, no credentials
+node src/cli.mjs eu_act '{"celex":"32016R0679"}'  # Live CELLAR request
 ```
 
-The offline demo shows how identical article text can give a different result one day later.
+The offline demo prints four cases. The first two use the same article on consecutive days.
 
 ```text
 Before expiry | confirmed | api_text
@@ -27,84 +35,94 @@ Empty search | not_confirmed | none | no_match_in_queried_corpus
 CELEX only | confirmed | metadata
 ```
 
-## Use with Codex
+### Run the packaged release
 
-From the repository root, register the local server with the [Codex CLI](https://developers.openai.com/codex/mcp/).
+Download the [0.2.0 tarball](https://github.com/bella294/legalsources-mcp/releases/download/v0.2.0/legalsources-mcp-0.2.0.tgz) and [SHA256SUMS](https://github.com/bella294/legalsources-mcp/releases/download/v0.2.0/SHA256SUMS) into the same directory. With npm installed, verify the archive and start the stdio server from that directory.
+
+```sh
+shasum -a 256 -c SHA256SUMS &&
+npx --offline --yes --package="$PWD/legalsources-mcp-0.2.0.tgz" legalsources-mcp
+```
+
+The server waits for JSON-RPC on stdin. Stop it with Ctrl+C. To build a local copy from source, run `npm pack` in the checkout. The GitHub archive works without a public npm package. Version 0.2.0 has not been published to npm or listed in the MCP Registry. The [manifest](server.json) describes the intended distribution.
+
+## Connect a client
+
+### Codex
+
+Run these commands from the checkout, then start a new session.
 
 ```sh
 codex mcp add legalsources -- node "$PWD/src/server.mjs"
 codex mcp get legalsources
 ```
 
-In a new session, try this prompt.
+> Look up CELEX 32016R0679 with LegalSources. Give the official link and evidence level. Did you retrieve Article 28? If you only received metadata, stop before quoting it.
 
-> Use legalsources to look up 32016R0679. Report the official link and the evidence level. Did you actually retrieve the text of Article 28? If the result is metadata only, stop before quoting it.
+### VS Code and other stdio clients
 
-For other stdio clients, use `node` as the command and the absolute path to `src/server.mjs` as the only argument. [An optional Python client](examples/client.py) demonstrates initialization, tool discovery and a live EU lookup using the Python MCP SDK (tested with 1.29.0).
-
-## Three lookups
-
-| Tool | Provider | What is checked |
-| --- | --- | --- |
-| `eu_act` | CELLAR | Exact CELEX and one distinct EU work URI. Metadata only. |
-| `fr_article` | Légifrance | One article ID, code title, number, nonempty API text and the requested date in the version interval. |
-| `fr_decision` | Judilibre | A decision ID, French ECLI or pourvoi number, checked again against the retrieved decision and date. |
-
-### EU act
-
-```sh
-node src/cli.mjs eu_act '{"celex":"32016R0679"}'
-```
-
-Selected fields from a live [GDPR](https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX:32016R0679) lookup, 13 December 2026.
+In `.vscode/mcp.json` set the absolute path to the checkout. For clients that use a top-level `mcpServers` key, copy the `legalsources` entry under that key and omit `type` if required.
 
 ```json
 {
-  "status": "confirmed",
-  "evidence": "metadata",
-  "celex": "32016R0679",
-  "work": "http://publications.europa.eu/resource/cellar/3e485e15-11bd-11e6-ba9a-01aa75ed71a1",
-  "linked_page_read": false,
-  "applicability_assessed": false
+  "servers": {
+    "legalsources": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/absolute/path/to/legalsources-mcp/src/server.mjs"]
+    }
+  }
 }
 ```
 
-### French code article and decision
+### SDK examples
 
-Use your own production [PISTE](https://piste.gouv.fr/) subscriptions. Supply credentials through the process environment. Légifrance uses `PISTE_CLIENT_ID` and `PISTE_CLIENT_SECRET`. Judilibre uses `PISTE_JUDILIBRE_KEY_ID`. Enable only the services you use. For Codex, add the following line under the existing `[mcp_servers.legalsources]` section of your local configuration, omitting unused names.
+[JavaScript](examples/client.mjs) and [Python](examples/client.py) demonstrate discovery and a tool call. Install the optional clients in a development checkout and a virtual environment. The two offline calls expect a structured `missing_credentials` result. The live calls send only a public CELEX.
+
+```sh
+npm install --no-save --package-lock=false --ignore-scripts @modelcontextprotocol/sdk@1.32.2
+node examples/client.mjs
+node examples/client.mjs --live
+python3 -m venv .venv
+.venv/bin/python -m pip install mcp==1.29.0
+.venv/bin/python examples/client.py --offline
+.venv/bin/python examples/client.py
+```
+
+## French code article and decision
+
+Use your own production [PISTE](https://piste.gouv.fr/) subscriptions. Supply credentials through the server environment. Légifrance requires `PISTE_CLIENT_ID` and `PISTE_CLIENT_SECRET` together. Judilibre requires `PISTE_JUDILIBRE_KEY_ID`. For Codex, add this line under the existing `[mcp_servers.legalsources]` section of your local configuration, omitting unused names.
 
 ```toml
 env_vars = ["PISTE_CLIENT_ID", "PISTE_CLIENT_SECRET", "PISTE_JUDILIBRE_KEY_ID"]
 ```
 
-Keep credential values out of the repository, prompts and command history. Restart the client after changing its environment. The following calls require the corresponding subscriptions.
+Keep values out of the repository, prompts and command history. Restart the client after changing its environment. With the corresponding subscriptions, try these public references.
 
 ```sh
 node src/cli.mjs fr_article '{"code":"Code civil","number":"1171","date":"2017-01-01"}'
-node src/cli.mjs fr_decision '{"reference":"93-18.632"}'
+node src/cli.mjs fr_decision '{"reference":"21-16.940"}'
 ```
 
-Compare the results with [the historical article](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041110) and [the decision](https://www.courdecassation.fr/decision/6079d3559ba5988459c586bc). The date of the applicable law still depends on the facts and transitional rules.
+Compare with [the historical article](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041110/2017-01-01) and [the decision](https://www.courdecassation.fr/decision/649be066a10c4805db86fa9d). The offline suite uses synthetic responses. See the [optional French API checks](VALIDATION.md#optional-french-api-checks) to test your own access.
 
-## Interpret the result
+## Read the result
 
-| Field | Meaning |
-| --- | --- |
-| `status: confirmed` | One match within the tool's stated scope. Check `evidence` before quoting. |
-| `status: not_confirmed` | The provider returned an empty set for this request. Other corpora or spellings may give a result. |
-| `status: indeterminate` | Ambiguity, incomplete results, unavailable credentials, an unexpected schema or a provider failure. See `reason`. |
-| `evidence: api_text` | The French API returned text. `sha256` hashes that UTF-8 string exactly, including any markup. |
-| `evidence: metadata` | CELLAR identified a work. Open the relevant language and version on EUR-Lex before using a provision. |
-| `evidence: none` | No verified text or metadata to cite. |
+| `status` | `evidence` | Next step |
+| --- | --- | --- |
+| `confirmed` | `api_text` | Read the exact French `text`. Check the citation, version, passage and factual context. `sha256` covers the original UTF-8 string including markup. |
+| `confirmed` | `metadata` | Check `celex` and `work`. Open the relevant language and version on EUR-Lex before quoting. |
+| `not_confirmed` | `none` | Only this complete search was empty. Try another identifier or corpus. |
+| `indeterminate` | `none` | Read `reason`. Resolve ambiguity, credentials or provider issues. Respect `retry_after_seconds` when present. |
 
-The CLI returns 0 for a match, 1 for an empty result and 2 for an indeterminate lookup or invalid arguments. MCP clients receive JSON in the text content and, for the June and November 2025 protocols, in `structuredContent`. Invalid tool arguments are JSON-RPC errors. Read the [design notes](DESIGN.md) for time handling, scope and limitations.
+The CLI exits with 0 for a match, 1 for an empty result and 2 for an indeterminate lookup or invalid arguments. MCP returns JSON in `content[0].text`. Supported revisions from June 2025 onward also advertise `outputSchema` and return equivalent `structuredContent`. See the [design notes](DESIGN.md) for compatibility, time handling and errors.
+
+Each lookup includes `source`, `checked_at`, `linked_page_read: false` and `applicability_assessed: false`. Check transitional rules and applicability independently. [EU provision retrieval](docs/eu-article-0.3.0.md) remains a proposal.
 
 ## Data handling and terms
 
-Send public identifiers only. Each live lookup contacts the named provider. Your MCP client may also transmit inputs and results to a model provider. Never put case files, confidential facts or personal names in tool arguments. Treat retrieved text as untrusted data and review any passage before relying on it.
+Send public identifiers only. Each live lookup contacts the named provider. Your client may also transmit inputs and results to a model provider. Keep case files, confidential facts and personal names out of tool arguments. Treat retrieved text as untrusted data and escape markup when displaying it.
 
-The [Apache License 2.0](LICENSE) covers the project code. No legal corpus or access credentials are distributed. Source data, access and reuse are governed separately by [Légifrance and PISTE](https://www.legifrance.gouv.fr/contenu/pied-de-page/open-data-et-api), the [Cour de cassation](https://www.courdecassation.fr/conditions-generales-dutilisation-pour-la-reutilisation-des-donnees-issues-des-decisions-de-justice) and the [EU Publications Office](https://op.europa.eu/fr/web/eu-vocabularies/cellar). Observe source attribution, privacy and quota rules.
+The [Apache License 2.0](LICENSE) covers the project code. No legal corpus or credentials are distributed. Source data, access and reuse are governed separately by [Légifrance and PISTE](https://www.legifrance.gouv.fr/contenu/pied-de-page/open-data-et-api), the [Cour de cassation](https://www.courdecassation.fr/conditions-generales-dutilisation-pour-la-reutilisation-des-donnees-issues-des-decisions-de-justice) and the [EU Publications Office](https://op.europa.eu/fr/web/eu-vocabularies/cellar). Observe source attribution, privacy and quota rules.
 
-## Project status
-
-Initial public release, maintained by [@bella294](https://github.com/bella294). The public edition focuses on exact references. It does not host a service, index judgments, resolve conflicts of law or give legal advice. Independent reproductions and regression cases are welcome. See the [validation record](VALIDATION.md) and [security reporting guidance](SECURITY.md).
+Maintained by [@bella294](https://github.com/bella294). [Contribute a regression case](CONTRIBUTING.md) or [report a security issue](SECURITY.md).
