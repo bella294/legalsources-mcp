@@ -191,7 +191,7 @@ test('Judilibre rejects malformed pages, duplicates and conflicting identifiers'
     uncertain(await cases(data)('fr_decision', { reference: record.ecli }));
   }
   for (const changes of [{ decision_date: '2021-01-02' }, { ecli: 'ECLI:FR:TEST:2021:AB02' },
-    { ecli: 'ECLI:FR:TEST:2022:AB01' }, { number: {} }, { decision_date: '2021-02-29' }]) {
+    { ecli: 'ECLI:FR:TEST:2022:AB01' }, { number: {} }, { number: 'garbage' }, { decision_date: '2021-02-29' }]) {
     uncertain(await cases({}, changes)('fr_decision', { reference: record.numbers[0] }));
   }
   const empty = await cases({ results: [], total: 0 })('fr_decision', { reference: record.ecli });
@@ -241,7 +241,7 @@ test('bad French references and impossible consolidation dates never reach a pro
 });
 
 test('common DILA forms are passed unchanged with the UTC day filter', async () => {
-  for (const number of ['L. 123-1', 'R*123-4', 'D. 42', '1er', '42 bis', '42 A', '123-4-1']) {
+  for (const number of ['L. 123-1', 'R*123-4', 'D. 42', '1er', '42 bis', '42 A', '123-4-1', 'LO111-1', 'L.O. 111-1', '39 duodecies']) {
     let query;
     const run = createLookup(async (_, data) => {
       query = data.recherche;

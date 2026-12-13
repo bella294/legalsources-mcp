@@ -6,7 +6,7 @@ export const caseId = /^[a-f0-9]{24}$/;
 export const ecli = /^ECLI:FR:[A-Z][A-Z0-9]{0,6}:[1-9]\d{3}:(?=[A-Z0-9.]{1,25}$)[A-Z0-9]+(?:\.[A-Z0-9]+)*$/;
 const pourvoi = /^\d{2}-\d{2}\.\d{3}$/;
 const reference = new RegExp([caseId, ecli, pourvoi].map(re => re.source).join('|'));
-const articleNumber = /^(?:[LRDA](?:\*{1,2})?\.? ?|[LRDA]\.\*{1,2} ?|\*{1,2})?\d+(?:[.-]\d+)*(?:er| [A-Z]{1,3}| (?:bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies))?$/;
+const articleNumber = /^(?:L\.? ?O\.? ?|[LRDA](?:\*{1,2})?\.? ?|[LRDA]\.\*{1,2} ?|\*{1,2})?\d+(?:[.-]\d+)*(?:er| [A-Z]{1,3}| (?:bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies|undecies|duodecies))?$/;
 
 function tool(name, description, properties) {
   return {

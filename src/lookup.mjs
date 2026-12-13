@@ -94,7 +94,8 @@ async function article(input, call) {
 
 // Judilibre may include local registry numbers alongside a pourvoi.
 function validCase(item) {
-  const number = n => typeof n === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ./-]{0,49}$/.test(n);
+  const number = n => typeof n === 'string' && n.length <= 50 && n === n.trim()
+    && /\d/.test(n) && /^[A-Za-z0-9][A-Za-z0-9 ./-]*$/.test(n);
   return object(item) && decisionId(item.id)
     && (item.decision_date == null || isDate(item.decision_date))
     && (item.ecli == null || (typeof item.ecli === 'string' && ecli.test(item.ecli)
@@ -112,8 +113,8 @@ async function decision({ reference }, call) {
   if (!byId) {
     const data = await call('caseSearch', { query: reference, operator: 'exact', page_size: 20 });
     if (!Array.isArray(data?.results) || data.total !== data.results.length || data.total > 20
-        || data.next_page != null && data.next_page !== false
-        || data.relaxed !== undefined && data.relaxed !== false
+        || (data.next_page != null && data.next_page !== false)
+        || (data.relaxed !== undefined && data.relaxed !== false)
         || !data.results.every(validCase)) return unknown('incomplete_search');
     if (!data.results.length) return absent();
     const exact = data.results.filter(matches);
@@ -132,17 +133,24 @@ async function decision({ reference }, call) {
 }
 
 export function createLookup(call = transport()) {
-  return async (name, args) => {
+  return async (name, args, signal) => {
+    const request = async (route, payload) => {
+      if (signal?.aborted) throw new LookupError('cancelled');
+      const data = await call(route, payload, signal);
+      if (signal?.aborted) throw new LookupError('cancelled');
+      return data;
+    };
     let result;
     try {
       if (!valid(name, args)) result = unknown('invalid_arguments');
-      else if (name === 'fr_article') result = await article(args, call);
-      else if (name === 'fr_decision') result = await decision(args, call);
-      else result = await eu(args, call);
+      else if (name === 'fr_article') result = await article(args, request);
+      else if (name === 'fr_decision') result = await decision(args, request);
+      else result = await eu(args, request);
     } catch (error) {
       // Never return raw HTTP bodies, stack traces, secrets or exception strings.
-      result = unknown(error instanceof LookupError ? error.message : 'network_or_schema_error');
-      if (error instanceof LookupError && error.retryAfter) result.retry_after_seconds = error.retryAfter;
+      const reason = error instanceof LookupError ? error.message : 'network_or_schema_error';
+      result = unknown(signal?.aborted && signal.reason?.name === 'TimeoutError' ? 'timeout' : reason);
+      if (error instanceof LookupError && Number.isSafeInteger(error.retryAfter)) result.retry_after_seconds = error.retryAfter;
     }
     return {
       source: providers.get(name) ?? null, checked_at: new Date().toISOString(),

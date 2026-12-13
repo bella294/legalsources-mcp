@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { createLookup } from './lookup.mjs';
 import { valid } from './schema.mjs';
 

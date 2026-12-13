@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 5
     strategy:
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,5 +20,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: node --test
+      - run: npm run coverage -- --test-coverage-lines=95 --test-coverage-branches=90
+      - run: node scripts/check-package.mjs
       - run: node examples/demo.mjs
+      - name: Validate tool schemas and Python MCP client offline
+        if: matrix.node == 24
+        run: |
+          python3 -m venv "$RUNNER_TEMP/contract-tests"
+          "$RUNNER_TEMP/contract-tests/bin/python" -m pip install 'jsonschema==4.26.0' 'mcp==1.29.0'
+          "$RUNNER_TEMP/contract-tests/bin/python" scripts/check-schemas.py
+          "$RUNNER_TEMP/contract-tests/bin/python" examples/client.py --offline
