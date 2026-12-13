@@ -2,26 +2,31 @@
 
 Pour citer un passage, commence par regarder `evidence`. Une réponse `confirmed` sur le CELEX du RGPD identifie le document. Elle ne contient aucune phrase de son article 28.
 
-## Essayer la version 0.2.0
+## Installer la version 0.2.0
 
-Le serveur fonctionne en local avec Node.js 22 ou plus récent. La version 0.2.0 est en revue. Les commandes suivantes utilisent le dépôt public. Aucune clé n’est nécessaire pour CELLAR.
+La [version 0.2.0](https://github.com/bella294/legalsources-mcp/releases/tag/v0.2.0) est disponible sur GitHub. Le serveur fonctionne en local avec Node.js 22 ou plus récent, sans dépendance d’exécution externe. Aucune clé n’est nécessaire pour CELLAR.
+
+### Depuis la branche principale
 
 ```sh
 git clone https://github.com/bella294/legalsources-mcp.git
 cd legalsources-mcp
-git switch release/0.2.0
 node examples/demo.mjs
 node src/cli.mjs eu_act '{"celex":"32024R1689"}'
 ```
 
-La démonstration utilise des réponses fictives. La dernière commande interroge réellement CELLAR. Pour essayer l’archive locale avec npm et npx sans publication, lance ces commandes depuis le dépôt.
+La démonstration utilise des réponses fictives. La dernière commande interroge réellement CELLAR.
+
+### Depuis l’archive GitHub
+
+Télécharge [l’archive 0.2.0](https://github.com/bella294/legalsources-mcp/releases/download/v0.2.0/legalsources-mcp-0.2.0.tgz) et [SHA256SUMS](https://github.com/bella294/legalsources-mcp/releases/download/v0.2.0/SHA256SUMS) dans le même dossier. Depuis ce dossier, vérifie l’empreinte du fichier. Si la vérification réussit, lance le serveur avec npx.
 
 ```sh
-npm pack
+shasum -a 256 -c SHA256SUMS &&
 npx --offline --yes --package="$PWD/legalsources-mcp-0.2.0.tgz" legalsources-mcp
 ```
 
-Le serveur attend les messages du client sur l’entrée standard. Tu peux l’arrêter avec Ctrl+C. La commande courte `npx --yes legalsources-mcp@0.2.0` est prévue après validation et publication effective du paquet.
+Le serveur attend les messages du client sur l’entrée standard. Tu peux l’arrêter avec Ctrl+C. Pour construire une archive locale depuis le dépôt, utilise `npm pack`. La version 0.2.0 est distribuée sur GitHub. La publication sur npm et le référencement au registre MCP restent à venir.
 
 ## Dans Codex
 
@@ -42,13 +47,13 @@ Configure tes propres accès [PISTE](https://piste.gouv.fr/) dans l’environnem
 
 ```sh
 node src/cli.mjs fr_article '{"code":"Code civil","number":"1171","date":"2017-01-01"}'
-node src/cli.mjs fr_decision '{"reference":"93-18.632"}'
+node src/cli.mjs fr_decision '{"reference":"21-16.940"}'
 ```
 
 - **Article de code** — Vérifie le numéro, l’identifiant et la période. Le premier jour est inclus et le dernier est exclu. Une date ambiguë produit `version_unresolved`. Vérifie séparément le droit transitoire et la date du contrat.
 - **Décision** — Si plusieurs décisions correspondent au numéro de pourvoi, précise l’identifiant Judilibre ou l’ECLI. Compare la date de la décision et le passage avec la source officielle.
 
-Ces exemples supposent un abonnement à l’API concernée. Les tests français de cette version utilisent des données fictives.
+Ces exemples supposent un abonnement à l’API concernée. Les tests hors ligne utilisent des données fictives. Les [deux tests d’intégration facultatifs](VALIDATION.md#optional-french-api-checks) permettent de vérifier tes propres accès en local.
 
 ## Interpréter la réponse
 

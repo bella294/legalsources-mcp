@@ -1,6 +1,6 @@
 # Validation record
 
-## 0.2.0 candidate · 13 December 2026
+## 0.2.0 · 13 December 2026
 
 ### Audit before changes
 
@@ -30,7 +30,7 @@ Reproduced three gaps at [2d9f2a6](https://github.com/bella294/legalsources-mcp/
 
 Measured with Node 26.13.1 on macOS ARM64 using `node --test --experimental-test-coverage --test-coverage-include='src/*.mjs'` on all three trees. Coverage describes exercised paths, not provider accuracy.
 
-| Check | 0.1.0 | Initial PR | Revised 0.2.0 |
+| Check | 0.1.0 | Initial PR | 0.2.0 |
 | --- | ---: | ---: | ---: |
 | Offline tests passed | 36/36 | 71/71 | 86/86 |
 | Lines | 96.68% | 99.38% | 99.42% |

@@ -12,13 +12,15 @@
 
 ## Quick start
 
-Use Node.js 22 or later. No runtime dependencies. The EU tool needs no key. **0.2.0 is a release candidate.** Use a reviewed checkout for now. No npm or MCP Registry publication is implied.
+[LegalSources MCP 0.2.0](https://github.com/bella294/legalsources-mcp/releases/tag/v0.2.0) is available on GitHub. Use Node.js 22 or later. The server has no third-party runtime dependencies. CELLAR requires no API key.
+
+### Run from main
+
+Clone the public repository and run the offline demo and tests. The last command sends one public CELEX to CELLAR.
 
 ```sh
 git clone https://github.com/bella294/legalsources-mcp.git
 cd legalsources-mcp
-# During review, switch to the proposed version
-git switch release/0.2.0
 node examples/demo.mjs           # Offline, invented responses
 node --test                      # Offline, no credentials
 node src/cli.mjs eu_act '{"celex":"32016R0679"}'  # Live CELLAR request
@@ -33,16 +35,16 @@ Empty search | not_confirmed | none | no_match_in_queried_corpus
 CELEX only | confirmed | metadata
 ```
 
-### Try the package locally
+### Run the packaged release
 
-From the checkout, build the tarball and run its stdio server. A server waiting for JSON-RPC on stdin is normal. Stop it with Ctrl+C.
+Download the [0.2.0 tarball](https://github.com/bella294/legalsources-mcp/releases/download/v0.2.0/legalsources-mcp-0.2.0.tgz) and [SHA256SUMS](https://github.com/bella294/legalsources-mcp/releases/download/v0.2.0/SHA256SUMS) into the same directory. With npm installed, verify the archive and start the stdio server from that directory.
 
 ```sh
-npm pack
+shasum -a 256 -c SHA256SUMS &&
 npx --offline --yes --package="$PWD/legalsources-mcp-0.2.0.tgz" legalsources-mcp
 ```
 
-After a verified npm release, the intended commands are `npx --yes legalsources-mcp@0.2.0` for stdio and `npx --yes --package=legalsources-mcp@0.2.0 legalsources eu_act '{"celex":"32016R0679"}'` for the CLI. Check package ownership, version and [repository](https://github.com/bella294/legalsources-mcp) before use. The [registry manifest](server.json) describes the npm package and its optional environment variables.
+The server waits for JSON-RPC on stdin. Stop it with Ctrl+C. To build a local copy from source, run `npm pack` in the checkout. The GitHub archive works without a public npm package. Version 0.2.0 has not been published to npm or listed in the MCP Registry. The [manifest](server.json) describes the intended distribution.
 
 ## Connect a client
 
@@ -99,10 +101,10 @@ Keep values out of the repository, prompts and command history. Restart the clie
 
 ```sh
 node src/cli.mjs fr_article '{"code":"Code civil","number":"1171","date":"2017-01-01"}'
-node src/cli.mjs fr_decision '{"reference":"93-18.632"}'
+node src/cli.mjs fr_decision '{"reference":"21-16.940"}'
 ```
 
-Compare with [the historical article](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041110) and [the decision](https://www.courdecassation.fr/decision/6079d3559ba5988459c586bc). These are example inputs. The 0.2.0 French provider tests use synthetic responses.
+Compare with [the historical article](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041110/2017-01-01) and [the decision](https://www.courdecassation.fr/decision/649be066a10c4805db86fa9d). The offline suite uses synthetic responses. See the [optional French API checks](VALIDATION.md#optional-french-api-checks) to test your own access.
 
 ## Read the result
 
