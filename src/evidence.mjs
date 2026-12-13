@@ -1,5 +1,17 @@
 import { isDate } from './schema.mjs';
 
+const voidElement = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+
+function hasHiddenAttribute(attributes) {
+  // Consume attribute values so title="a hidden word", class=hidden and
+  // data-hidden do not suppress a visible passage.
+  const attribute = /([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/g;
+  for (const [, name] of attributes.matchAll(attribute)) {
+    if (name.toLowerCase() === 'hidden') return true;
+  }
+  return false;
+}
+
 // A presence check, never an HTML renderer. Inspect only text outside markup.
 // Keep the original API string intact for the caller and the digest.
 export function hasText(value) {
@@ -7,11 +19,12 @@ export function hasText(value) {
   const visible = part => /[\p{L}\p{N}]/u.test(part
     .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
     .replace(/&(?:#(?:x[\da-f]+|\d+);?|[a-z][a-z\d]*;|nbsp|shy)/gi, ''));
+  const suppressed = [];
   let start = 0;
   while (start < value.length) {
     const open = value.indexOf('<', start);
-    if (open < 0) return visible(value.slice(start));
-    if (visible(value.slice(start, open))) return true;
+    if (open < 0) return !suppressed.length && visible(value.slice(start));
+    if (!suppressed.length && visible(value.slice(start, open))) return true;
     if (value.startsWith('<!--', open)) {
       const end = value.indexOf('-->', open + 4);
       if (end < 0) return false;
@@ -31,12 +44,21 @@ export function hasText(value) {
     if (end === value.length) return false;
     const tag = value.slice(open + 1, end);
     start = end + 1;
-    const hidden = /^(script|style|template|head|title|noscript)\b/i.exec(tag);
-    if (hidden) {
-      const close = new RegExp('</' + hidden[1] + '\\s*>', 'ig');
+    const match = /^(\/?)([a-z][^\s/]*)/i.exec(tag);
+    if (!match) continue;
+    const name = match[2].toLowerCase();
+    if (match[1]) {
+      if (suppressed.at(-1) === name) suppressed.pop();
+    } else if (/^(?:script|style|title|noscript)$/.test(name)) {
+      // Ignore apparent tags inside raw text, including fake closing tags.
+      const close = new RegExp('</' + name + '\\s*>', 'ig');
       close.lastIndex = start;
       if (!close.test(value)) return false;
       start = close.lastIndex;
+    } else if (!voidElement.test(name) && (name === 'template' || name === 'head'
+        || suppressed.at(-1) === name || hasHiddenAttribute(tag.slice(name.length)))) {
+      // Nested elements with the same name must close before their parent.
+      suppressed.push(name);
     }
   }
   return false;
@@ -50,7 +72,7 @@ export function calendarDay(value) {
   if (typeof value === 'string') {
     const iso = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0{1,9})?(?:Z|\+00:00)$/.exec(value);
     if (iso) return isDate(iso[1]) ? iso[1] : null;
-    if (!/^-?[1-9]\d{11,14}$/.test(value)) return null;
+    if (!/^-?[1-9]\d{0,14}$/.test(value)) return null;
     value = Number(value);
   }
   if (!Number.isSafeInteger(value) || value % 86_400_000 !== 0

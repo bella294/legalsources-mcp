@@ -104,6 +104,23 @@ function validCase(item) {
     && (item.numbers == null || (Array.isArray(item.numbers) && item.numbers.every(number)));
 }
 
+// A joined case can have different lead numbers or a shorter list on
+// either endpoint. All identifiers in the shorter list must be accounted for.
+function consistentNumbers(hit, record) {
+  const numbers = item => {
+    const ids = new Set(item.numbers);
+    if (item.number != null) ids.add(item.number);
+    return ids;
+  };
+  const a = numbers(hit);
+  const b = numbers(record);
+  const [shorter, longer] = a.size <= b.size ? [a, b] : [b, a];
+  for (const id of shorter) {
+    if (!longer.has(id)) return false;
+  }
+  return true;
+}
+
 async function decision({ reference }, call) {
   const byId = decisionId(reference);
   const matches = item => byId ? item.id === reference
@@ -124,7 +141,8 @@ async function decision({ reference }, call) {
   const id = hit?.id ?? reference;
   const record = await call('caseText', { id });
   if (!validCase(record) || record.id !== id || !matches(record) || !isDate(record.decision_date)
-      || ['ecli', 'number', 'decision_date'].some(k => hit?.[k] != null && hit[k] !== record[k])
+      || (hit && !consistentNumbers(hit, record))
+      || ['ecli', 'decision_date'].some(k => hit?.[k] != null && hit[k] !== record[k])
       || !hasText(record.text)) return unknown('identity_or_text_unresolved');
   return textResult(record.text, {
     id, reference, date: record.decision_date, ecli: record.ecli ?? null,

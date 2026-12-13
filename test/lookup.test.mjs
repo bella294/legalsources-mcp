@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { calendarDay } from '../src/evidence.mjs';
 import { createLookup } from '../src/lookup.mjs';
 
 const reference = { code: 'Code fictif', number: '42', date: '2021-06-02' };
@@ -138,6 +139,14 @@ for (const [label, text] of Object.entries({
   combining: '\u0301\u20dd', tags: '<p class="a>b"><br/></p>', comment: '<!-- > example -->',
   entities: '<p>&nbsp;&#160;&#x200B;&ZeroWidthSpace;&shy;&ensp;</p>',
   hidden: '<script>text()</script><STYLE>body{}</STYLE><template>test</template>',
+  hiddenDocument: '<!doctype html><head><title>Titre</title></head><body hidden>Réservé</body>',
+  unfinishedScript: '<template><script></template>Réservé',
+  hiddenAttribute: '<p hidden>Réservé</p>',
+  hiddenNested: '<div title=">" HIDDEN="hidden"><div>A</div>B</div>',
+  hiddenValue: '<p hidden = "until-found">Réservé</p>',
+  nestedTemplates: '<template><template>A</template>B</template>',
+  hiddenClosers: '<template><!-- </template> --><script>"</template>"</script>B</template>',
+  unterminated: '<div hidden><div>Réservé</div>Suite',
   malformed: '<div title="example', unfinished: '<!-- example', surrogate: 'word\ud800'
 })) {
   test('both French tools refuse text without reliable content: ' + label, async () => {
@@ -152,6 +161,39 @@ test('markup around real content survives unchanged, including in the digest', a
     await cases({}, { text })('fr_decision', { reference: record.id })]) {
     assert.equal(r.text, text);
     assert.equal(r.sha256, createHash('sha256').update(text).digest('hex'));
+  }
+});
+
+test('visible siblings and ordinary attributes preserve exact French API strings and hashes', async () => {
+  for (const text of [
+    '<p hidden>Réservé</p><p>Publié.</p>',
+    '<template><template>A</template>B</template>Publié.',
+    '<span hidden><span>Réservé</span></span><br hidden>Publié.',
+    '<p data-hidden="true" title="un mot hidden ici">Publié.</p>',
+    '<p class=hidden>Publié.</p>',
+    '<input hidden>Publié.<template>Réservé</template>'
+  ]) {
+    for (const r of [await law({ texte: text })('fr_article', reference),
+      await cases({}, { text })('fr_decision', { reference: record.id })]) {
+      assert.equal(r.evidence, 'api_text');
+      assert.equal(r.text, text);
+      assert.equal(r.sha256, createHash('sha256').update(text, 'utf8').digest('hex'));
+    }
+  }
+});
+
+test('early UTC milliseconds agree as integers and decimal strings without accepting ambiguous units', async () => {
+  for (const dateDebut of [-94694400000, '-94694400000']) {
+    assert.equal(calendarDay(dateDebut), '1967-01-01');
+    const result = await law({ dateDebut })('fr_article', reference);
+    assert.equal(result.valid_from, '1967-01-01');
+  }
+  for (const value of [-62121600000, -1728000000, 0, 94694400000, 253324800000, -94694400001]) {
+    assert.equal(calendarDay(value), null);
+    assert.equal(calendarDay(String(value)), null);
+  }
+  for (const value of ['-094694400000', '-94694400000.0', ' -94694400000', '-946944e5']) {
+    assert.equal(calendarDay(value), null);
   }
 });
 
@@ -196,6 +238,38 @@ test('Judilibre rejects malformed pages, duplicates and conflicting identifiers'
   }
   const empty = await cases({ results: [], total: 0 })('fr_decision', { reference: record.ecli });
   assert.equal(empty.status, 'not_confirmed');
+});
+
+const [first, second, third] = ['00-00.000', '11-11.111', '22-22.222'];
+const byEcli = (hit, detail) => cases({ results: [{ ...record, ...hit }] }, detail)(
+  'fr_decision', { reference: record.ecli }
+);
+
+test('matching ECLI and ID do not override conflicting Judilibre numbers', async () => {
+  for (const [hit, detail] of [
+    [{ numbers: [first] }, { numbers: [second] }],
+    [{ number: first, numbers: [] }, { numbers: [second] }],
+    [{ numbers: [first] }, { number: second, numbers: null }],
+    [{ number: first, numbers: [third] }, { number: second, numbers: [third] }],
+    [{ numbers: [first, second] }, { numbers: [first, third] }]
+  ]) uncertain(await byEcli(hit, detail));
+});
+
+test('Judilibre allows reordered, joined and abbreviated number sets with an exact ECLI', async () => {
+  for (const [hit, detail] of [
+    [{ number: first, numbers: [second] }, { number: second, numbers: [first] }],
+    [{ number: first, numbers: undefined }, { numbers: [second, first, first] }],
+    [{ numbers: [first, second] }, { number: second, numbers: [] }],
+    [{ numbers: null }, { numbers: [second] }],
+    [{ numbers: [first] }, { numbers: [] }]
+  ]) assert.equal((await byEcli(hit, detail)).evidence, 'api_text');
+});
+
+test('a joined pourvoi must still match the requested reference on the detail', async () => {
+  const page = { results: [{ ...record, numbers: [first, second] }] };
+  uncertain(await cases(page, { numbers: [second] })('fr_decision', { reference: first }));
+  const r = await cases(page, { numbers: [second] })('fr_decision', { reference: second });
+  assert.equal(r.evidence, 'api_text');
 });
 
 test('CELLAR requires the projected variables and complete SELECT envelope even on empty sets', async () => {
