@@ -21,10 +21,10 @@ const record = {
 const cases = (data = {}, changes = {}) => createLookup(async route =>
   route === 'caseSearch' ? { total: 1, results: [record], ...data } : { ...record, ...changes });
 const cell = {
-  work: { type: 'uri', value: 'http://publications.europa.eu/resource/cellar/example' },
-  celex: { value: '32016R0679' }
+  work: { type: 'uri', value: 'http://publications.europa.eu/resource/cellar/00000000-0000-4000-8000-000000000001' },
+  celex: { type: 'literal', datatype: 'http://www.w3.org/2001/XMLSchema#string', value: '32016R0679' }
 };
-const eu = bindings => createLookup(async () => ({ results: { bindings } }))('eu_act', { celex: '32016R0679' });
+const eu = bindings => createLookup(async () => ({ head: { vars: ['work', 'celex'] }, results: { bindings } }))('eu_act', { celex: '32016R0679' });
 
 test('first valid day and exact UTF-8 digest', async () => {
   const r = await law()('fr_article', reference);
@@ -97,7 +97,7 @@ test('CELLAR requires the typed string and yields metadata alone', async () => {
   let sparql;
   const r = await createLookup(async (_, q) => {
     sparql = q;
-    return { results: { bindings: [cell] } };
+    return { head: { vars: ['work', 'celex'] }, results: { bindings: [cell] } };
   })('eu_act', { celex: cell.celex.value });
   assert.match(sparql, /"32016R0679"\^\^<http:\/\/www.w3.org\/2001\/XMLSchema#string>/);
   assert.equal(r.evidence, 'metadata');
@@ -125,4 +125,130 @@ test('reject invalid input locally without echo or provider calls', async () => 
     assert.doesNotMatch(JSON.stringify(r), /sensitive/);
   }
   assert.equal(count, 0);
+});
+
+function uncertain(result) {
+  assert.equal(result.status, 'indeterminate');
+  assert.equal(result.evidence, 'none');
+  for (const key of ['text', 'sha256', 'url', 'work']) assert.ok(!(key in result));
+}
+
+for (const [label, text] of Object.entries({
+  empty: '', whitespace: ' \t\u00a0\n', controls: '\0\u200b\u200d\u2060\ufeff\ufe0f\u3164\u034f',
+  combining: '\u0301\u20dd', tags: '<p class="a>b"><br/></p>', comment: '<!-- > example -->',
+  entities: '<p>&nbsp;&#160;&#x200B;&ZeroWidthSpace;&shy;&ensp;</p>',
+  hidden: '<script>text()</script><STYLE>body{}</STYLE><template>test</template>',
+  malformed: '<div title="example', unfinished: '<!-- example', surrogate: 'word\ud800'
+})) {
+  test('both French tools refuse text without reliable content: ' + label, async () => {
+    uncertain(await law({ texte: text })('fr_article', reference));
+    uncertain(await cases({}, { text })('fr_decision', { reference: record.id }));
+  });
+}
+
+test('markup around real content survives unchanged, including in the digest', async () => {
+  const text = '<p title=">">&nbsp;Énoncé.\n</p>\u200b';
+  for (const r of [await law({ texte: text })('fr_article', reference),
+    await cases({}, { text })('fr_decision', { reference: record.id })]) {
+    assert.equal(r.text, text);
+    assert.equal(r.sha256, createHash('sha256').update(text).digest('hex'));
+  }
+});
+
+test('reject seconds, ambiguous epochs, overflow, fractional and non-boundary instants', async () => {
+  for (const dateDebut of [1672531200, '1672531200', 1728000000, -1728000000, 0,
+    '0001672531200', 123.45, 8640000000000000, 253402300800000, -62135683200000,
+    Date.parse('2021-06-02T00:01Z'), '0000-01-01', '2020-02-30T00:00:00Z',
+    '2021-06-02T23:59:59-05:00', '2021-06-02T00:00:00+02:00',
+    '2021-06-02T00:00:00', '2021-06-02T00:00:00.001Z', '2021-06-01T24:00:00Z']) {
+    uncertain(await law({ dateDebut })('fr_article', reference));
+  }
+  uncertain(await law({ dateFin: '2021-06-03T00:00:00+02:00' })('fr_article', reference));
+});
+
+test('leap days and unambiguous UTC midnights preserve half-open intervals', async () => {
+  const run = law({ dateDebut: '2020-02-29T00:00:00.000Z', dateFin: '2020-03-01T00:00:00+00:00' });
+  assert.equal((await run('fr_article', { ...reference, date: '2020-02-29' })).valid_from, '2020-02-29');
+  uncertain(await run('fr_article', { ...reference, date: '2020-03-01' }));
+  assert.equal((await law({ dateDebut: -2208988800000 })('fr_article', reference)).valid_from, '1900-01-01');
+});
+
+test('invalid article search structure, competing hits or titles cannot confirm', async () => {
+  const hit = search.results[0].sections[0].extracts[0];
+  for (const results of [null, [], [null], [{ sections: [{}] }], [...search.results, {}],
+    ...[[null], [hit, hit], [hit, { ...hit, num: '43' }], [{ ...hit, id: 'LEGIARTI1' }]]
+      .map(extracts => [{ sections: [{ extracts }] }])]) {
+    uncertain(await law({}, { ...search, results })('fr_article', reference));
+  }
+  uncertain(await law({ textTitles: [...article.textTitles, { titre: 'Code voisin' }] })('fr_article', reference));
+});
+
+test('Judilibre rejects malformed pages, duplicates and conflicting identifiers', async () => {
+  for (const data of [{ relaxed: 0 }, { next_page: '' }, { results: [null] },
+    { results: [record, record], total: 2 }, { results: [{ ...record, id: 'x' }] },
+    { results: [{ ...record, numbers: [record.numbers[0], {}] }] },
+    { results: Array(21).fill(record), total: 21 }]) {
+    uncertain(await cases(data)('fr_decision', { reference: record.ecli }));
+  }
+  for (const changes of [{ decision_date: '2021-01-02' }, { ecli: 'ECLI:FR:TEST:2021:AB02' },
+    { ecli: 'ECLI:FR:TEST:2022:AB01' }, { number: {} }, { decision_date: '2021-02-29' }]) {
+    uncertain(await cases({}, changes)('fr_decision', { reference: record.numbers[0] }));
+  }
+  const empty = await cases({ results: [], total: 0 })('fr_decision', { reference: record.ecli });
+  assert.equal(empty.status, 'not_confirmed');
+});
+
+test('CELLAR requires the projected variables and complete SELECT envelope even on empty sets', async () => {
+  const run = data => createLookup(async () => data)('eu_act', { celex: cell.celex.value });
+  const head = { vars: ['work', 'celex'], link: [] };
+  const results = { bindings: [], ordered: true, distinct: false };
+  assert.equal((await run({ head, results })).status, 'not_confirmed');
+  for (const data of [{ results }, { head, results, error: 'failure' }, { head, results, boolean: false },
+    { head: { vars: ['work', 'work'] }, results }, { head: { ...head, link: ['bad'] }, results },
+    { head, results: { ...results, ordered: 1 } }, { head, results: { ...results, partial: true } }]) {
+    uncertain(await run(data));
+  }
+});
+
+test('CELLAR rejects mistyped or mismatched RDF terms and non-work identifiers', async () => {
+  for (const patch of [{ type: 'bnode' }, { type: 'typed-literal' }, { type: 'uri' }, { type: undefined },
+    { datatype: undefined }, { datatype: 'http://www.w3.org/2001/XMLSchema#integer' },
+    { 'xml:lang': 'fr' }, { value: '32024R1689' }]) {
+    uncertain(await eu([{ ...cell, celex: { ...cell.celex, ...patch } }]));
+  }
+  for (const patch of [{ type: 'literal' }, { datatype: cell.celex.datatype }, { value: [cell.work.value] },
+    { value: cell.work.value + '.0001' }, { value: cell.work.value + '/..' },
+    { value: 'https://publications.europa.eu/resource/celex/32024R1689' },
+    { value: 'https://publications.europa.eu/resource/cellar/%2e%2e' }]) {
+    uncertain(await eu([{ ...cell, work: { ...cell.work, ...patch } }]));
+  }
+  uncertain(await eu([{ ...cell, extra: cell.work }]));
+});
+
+test('bad French references and impossible consolidation dates never reach a provider', async () => {
+  let calls = 0;
+  const run = createLookup(() => { calls++; });
+  for (const args of [{ number: '***' }, { number: 'ABC' }, { number: 'L..12' }, { number: '1--2' },
+    { number: '1 ...' }, { code: 'Code ...' }, { code: 'Code  test' }, { date: '0000-01-01' }]) {
+    assert.equal((await run('fr_article', { ...reference, ...args })).reason, 'invalid_arguments');
+  }
+  for (const ref of ['ECLI:FR:.:0000:...', 'ECLI:FR:CASS:2021:.1', 'ECLI:FR:CASS:2021:A..1',
+    'ECLI:FR:CASS:2021:' + 'X'.repeat(26), '21-11x000', 'A'.repeat(24)]) {
+    assert.equal((await run('fr_decision', { reference: ref })).reason, 'invalid_arguments');
+  }
+  assert.equal((await run('eu_act', { celex: '02016R0679-20210229' })).reason, 'invalid_arguments');
+  assert.equal(calls, 0);
+});
+
+test('common DILA forms are passed unchanged with the UTC day filter', async () => {
+  for (const number of ['L. 123-1', 'R*123-4', 'D. 42', '1er', '42 bis', '42 A', '123-4-1']) {
+    let query;
+    const run = createLookup(async (_, data) => {
+      query = data.recherche;
+      return { results: [], totalArticleResultNumber: 0 };
+    });
+    await run('fr_article', { ...reference, number });
+    assert.equal(query.champs[0].criteres[0].valeur, number);
+    assert.equal(query.filtres[1].singleDate, Date.parse(reference.date + 'T00:00:00Z'));
+  }
 });

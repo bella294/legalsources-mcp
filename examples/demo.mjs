@@ -15,9 +15,9 @@ const fake = {
     }
   },
   caseSearch: { total: 0, results: [] },
-  eu: { results: { bindings: [{
-    work: { type: 'uri', value: 'http://publications.europa.eu/resource/cellar/fixture' },
-    celex: { value: '32016R0679' }
+  eu: { head: { vars: ['work', 'celex'] }, results: { bindings: [{
+    work: { type: 'uri', value: 'http://publications.europa.eu/resource/cellar/00000000-0000-4000-8000-000000000001' },
+    celex: { type: 'literal', datatype: 'http://www.w3.org/2001/XMLSchema#string', value: '32016R0679' }
   }] } }
 };
 const lookup = createLookup(async route => fake[route]);
