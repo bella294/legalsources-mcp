@@ -1,0 +1,16 @@
+{
+  "name": "legalsources-mcp",
+  "description": "Check French and EU legal citations over stdio or from the command line",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": "github:bella294/legalsources-mcp",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test",
+    "demo": "node examples/demo.mjs",
+    "check:eu": "node examples/check-eu.mjs"
+  }
+}
